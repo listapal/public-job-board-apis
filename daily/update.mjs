@@ -148,6 +148,14 @@ Once a day, [a script](https://github.com/listapal/public-job-board-apis/tree/ma
 
 A company can change its mind, so read the ad before you apply. Found a mistake? [Open an issue](../../issues) with the link to the job.
 
+## Ask your AI assistant
+
+Add this free connector to Claude, ChatGPT, Cursor or VS Code, then ask for the jobs you want. No key or sign-in.
+
+\`\`\`
+https://listapal.pages.dev/mcp/visa-jobs
+\`\`\`
+
 ## Search more jobs
 
 - [Career Site Jobs](https://apify.com/listapal/career-page-jobs-scraper/examples/visa-sponsorship-jobs) searches 1.1 million jobs at 37,000+ companies by title, place, pay and visa. Free preview.
