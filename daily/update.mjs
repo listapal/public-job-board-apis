@@ -67,7 +67,7 @@ console.log(JSON.stringify(count)); if (!count.read) throw new Error('Nothing co
 const tidy = (s) => String(s ?? '').replace(/\s+/g, ' ').trim(); const rows = new Map();
 for (const c of companies) for (const [, title, places, date, link, words] of after[c.key]?.jobs ?? []) {
     if (!/^https:\/\/[^\s<>()|"']+$/.test(link ?? '') || !tidy(title)) continue; const id = `${c.key}|${tidy(title).toLowerCase()}`;
-    const r = rows.get(id) ?? { company: tidy(c.name), title: tidy(title), places: [], countries: [], posted: date, link, says: tidy(words) }; if (!rows.has(id)) rows.set(id, r);
+    const r = rows.get(id) ?? { key: c.key, company: tidy(c.name), title: tidy(title), places: [], countries: [], posted: date, link, says: tidy(words) }; if (!rows.has(id)) rows.set(id, r);
     for (const p of places ?? []) { const t = tidy(p).slice(0, 90); if (t && !r.places.includes(t)) r.places.push(t); } if (date > r.posted) Object.assign(r, { posted: date, link });
 }
 for (const r of rows.values()) r.countries = [...new Set(r.places.map(countryOf).filter(Boolean))];
@@ -85,6 +85,10 @@ const by = new Map(); for (const r of all) for (const c of r.countries.length ? 
 const named = [...by].filter(([c, l]) => c && l.length >= 5).sort((a, b) => b[1].length - a[1].length); const slug = (c) => countryLabel(c).toLowerCase().replace(/[^a-z]+/g, '-');
 rmSync('countries', { recursive: true, force: true }); mkdirSync('countries', { recursive: true });
 for (const [c, l] of named) { const t = table(l, c, 1000, 40); writeFileSync(`countries/${slug(c)}.md`, `# Visa sponsorship jobs in ${countryLabel(c) === 'United States' ? 'the United States' : countryLabel(c) === 'United Kingdom' ? 'the United Kingdom' : countryLabel(c) === 'Netherlands' ? 'the Netherlands' : countryLabel(c)}\n\n${en(l.length)} open jobs, newest first. Updated ${today}.${t.shown < l.length ? ` This page shows ${en(t.shown)}, and [the files](../README.md#files) have all of them.` : ''}\n\n${t.text}\n\n[All countries](../README.md)\n`); }
+// The companies behind the jobs, most jobs first.
+const home = (key) => { const [system, id] = key.split('|'); const s = enc(id); return system === 'greenhouse' ? `https://job-boards.greenhouse.io/${s}` : system === 'ashby' ? `https://jobs.ashbyhq.com/${s}` : `https://jobs.${system === 'lever-eu' ? 'eu.' : ''}lever.co/${s}`; };
+const groups = new Map(); for (const r of all) groups.set(r.key, [...(groups.get(r.key) ?? []), r]);
+const employers = [...groups].map(([key, l]) => ({ company: l[0].company, jobs: l.length, countries: [...new Set(l.flatMap((r) => r.countries))].map(countryLabel), newest: l[0].posted, careers: home(key), says: l[0].says })).sort((a, b) => b.jobs - a.jobs || a.company.localeCompare(b.company));
 const us = by.get('US') ?? []; const t = table(us, 'US', 250, 6); const firms = new Set(all.map((r) => r.company)).size;
 writeFileSync('README.md', `# Visa sponsorship jobs
 
@@ -103,6 +107,7 @@ ${t.text}
 ## Files
 
 - [jobs.csv](jobs.csv), for Excel and Google Sheets
+- [companies.csv](companies.csv), the ${en(employers.length)} companies, with their career pages
 - [jobs.json](jobs.json), for your own app
 
 ## How it works
@@ -122,4 +127,5 @@ const data = all.map((r) => ({ company: r.company, title: r.title, places: r.pla
 writeFileSync('jobs.json', `[\n${data.map((r) => JSON.stringify(r)).join(',\n')}\n]\n`);
 const field = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 writeFileSync('jobs.csv', `\ufeffCompany,Job,Places,Countries,Posted,The ad says,Link\n${data.map((r) => [r.company, r.title, r.places.join('; '), r.countries.map(countryLabel).join('; '), r.posted, r.says, r.link].map(field).join(',')).join('\n')}\n`);
+writeFileSync('companies.csv', `\ufeffCompany,Jobs that offer a visa,Countries,Newest,Career page,The ad says\n${employers.map((e) => [e.company, e.jobs, e.countries.join('; '), e.newest, e.careers, e.says].map(field).join(',')).join('\n')}\n`);
 console.log(`${all.length} jobs at ${firms} companies, ${named.slice(0, 6).map(([c, l]) => `${c} ${l.length}`).join(', ')}`);
