@@ -82,6 +82,7 @@ await Promise.all(Object.keys(HOSTS).map(async (kind) => {
     const why = {}; const had = { read: 0, gone: 0, failed: 0 }; const get = line(HOSTS[kind], why); const began = Date.now();
     // The ones we haven't read for the longest time come first. A closed career page is tried again after two weeks.
     const turn = (c) => before[c.key]?.day ?? seen[c.key]?.[0] ?? ''; const queue = companies.filter((c) => c.kind === kind && !(seen[c.key]?.[1] === 'gone' && age(seen[c.key][0]) < 14)).sort((a, b) => turn(a).localeCompare(turn(b))).slice(0, LIMIT);
+    const tell = () => console.log(`${kind}: ${Math.round((Date.now() - began) / 60000)} min ${JSON.stringify(had)} ${JSON.stringify(why)}`); const clock = setInterval(tell, 300000);
     // Three readers share one line, so a slow answer doesn't hold up the rest.
     await Promise.all([0, 1, 2].map(async () => {
         for (let c = queue.shift(); c; c = queue.shift()) {
@@ -91,7 +92,7 @@ await Promise.all(Object.keys(HOSTS).map(async (kind) => {
             if (count.read % 500 === 0 && r) console.log(`${new Date().toISOString().slice(11, 19)} ${JSON.stringify(count)}`);
         }
     }));
-    console.log(`${kind}: ${Math.round((Date.now() - began) / 60000)} min ${JSON.stringify(had)} ${JSON.stringify(why)}`);
+    clearInterval(clock); tell();
 }));
 console.log(JSON.stringify(count)); if (!count.read) throw new Error('Nothing could be read');
 
