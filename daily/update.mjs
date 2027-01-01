@@ -17,7 +17,8 @@ function line(gap, why) {
     const note = (k) => { why[k] = (why[k] ?? 0) + 1; }; let next = 0; let pause = gap; let refused = 0;
     return async (url, as = 'json') => {
         for (let i = 0; i < 4; i += 1) {
-            const at = Math.max(Date.now(), next); next = at + pause; await sleep(at - Date.now()); if (Date.now() > STOP || refused > 40) { note(refused > 40 ? 'given up' : 'out of time'); return null; }
+            const over = () => { if (Date.now() <= STOP && refused <= 40) return false; note(refused > 40 ? 'given up' : 'out of time'); return true; };
+            if (over()) return null; const at = Math.max(Date.now(), next); next = at + pause; await sleep(at - Date.now()); if (over()) return null;
             try {
                 const r = await fetch(url, { headers: { 'user-agent': AGENT, accept: as === 'json' ? 'application/json' : 'application/xml, text/xml, */*' }, signal: AbortSignal.timeout(40000) });
                 if (r.ok) { refused = 0; return await r[as](); } if (r.status === 404 || r.status === 410) return { gone: true };
