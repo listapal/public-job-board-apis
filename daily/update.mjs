@@ -12,15 +12,15 @@ const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }); const enc = en
 const iso = (v) => { const t = typeof v === 'number' ? v : Date.parse(v ?? ''); return Number.isFinite(t) && t > 0 && t < now + DAY ? new Date(t).toISOString().slice(0, 10) : ''; };
 
 // One request at a time per system, with a pause in between. Slower still when a system says so.
-const HOSTS = { greenhouse: 130, ashby: 260, lever: 260 };
+const HOSTS = { greenhouse: 130, ashby: 260, lever: 260, workable: 1300, recruitee: 350, personio: 350, teamtailor: 350, pinpoint: 500 };
 function line(gap) {
     let next = 0; let pause = gap; let refused = 0;
-    return async (url) => {
+    return async (url, as = 'json') => {
         for (let i = 0; i < 4; i += 1) {
             const at = Math.max(Date.now(), next); next = at + pause; await sleep(at - Date.now()); if (Date.now() > STOP || refused > 40) return null;
             try {
-                const r = await fetch(url, { headers: { 'user-agent': AGENT, accept: 'application/json' }, signal: AbortSignal.timeout(40000) });
-                if (r.ok) { refused = 0; return await r.json(); } if (r.status === 404 || r.status === 410) return { gone: true };
+                const r = await fetch(url, { headers: { 'user-agent': AGENT, accept: as === 'json' ? 'application/json' : 'application/xml, text/xml, */*' }, signal: AbortSignal.timeout(40000) });
+                if (r.ok) { refused = 0; return await r[as](); } if (r.status === 404 || r.status === 410) return { gone: true };
                 if (r.status === 429 || r.status === 403) { refused += 1; pause = Math.min(pause * 1.5, 5000); const s = Number(r.headers.get('retry-after')); next = Date.now() + Math.min((s > 0 ? s : 20 * (i + 1)) * 1000, 120000); } else if (r.status < 500) return null;
             } catch { await sleep(1500 * (i + 1)); }
         }
@@ -28,6 +28,8 @@ function line(gap) {
     };
 }
 
+const join = (...a) => a.filter(Boolean).join(', '); const day = (s) => String(s ?? '').replace(' UTC', 'Z').replace(/^(\S+) (\S+)$/, '$1T$2');
+const tag = (s, name) => { const m = s.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`)); return m ? plain(m[1].replace(/<!\[CDATA\[|\]\]>/g, '')) : null; };
 // Each reader gives [id, title, places, date, link, the words that offer a visa] for the jobs that do, and the IDs of all jobs it has read.
 const READ = {
     async greenhouse(get, slug, was) {
@@ -45,6 +47,28 @@ const READ = {
     async lever(get, slug, was, region) {
         const d = await get(`https://api.${region === 'eu' ? 'eu.' : ''}lever.co/v0/postings/${enc(slug)}?mode=json`); if (!Array.isArray(d)) return d?.gone ? d : null;
         return { jobs: d.flatMap((j) => { const w = offer([j.descriptionPlain, ...(j.lists ?? []).map((l) => `${l.text}\n${plain(l.content)}`), j.additionalPlain].join('\n'), j.text); return w ? [[j.id, j.text, j.categories?.allLocations ?? [j.categories?.location], iso(j.createdAt), j.hostedUrl, w]] : []; }) };
+    },
+    async workable(get, slug) {
+        const d = await get(`https://apply.workable.com/api/v1/widget/accounts/${enc(slug)}?details=true`); if (!d || d.gone) return d;
+        return { jobs: (d.jobs ?? []).flatMap((j) => { const w = offer(plain(j.description), j.title); const all = (j.locations ?? []).filter((l) => !l.hidden).map((l) => join(l.city, l.region, l.country)); return w ? [[j.shortcode, j.title, all.length ? all : [join(j.city, j.state, j.country)], iso(j.published_on ?? j.created_at), j.url, w]] : []; }) };
+    },
+    async recruitee(get, slug) {
+        const d = await get(`https://${slug.toLowerCase()}.recruitee.com/api/offers/`); if (!d || d.gone) return d;
+        return { jobs: (d.offers ?? []).flatMap((j) => { const w = offer(`${plain(j.description)}\n${plain(j.requirements)}`, j.title); const all = (j.locations ?? []).map((l) => join(l.city, l.country)); return w ? [[j.id, j.title, all.length ? all : [j.location || join(j.city, j.country)], iso(day(j.published_at ?? j.created_at)), j.careers_url, w]] : []; }) };
+    },
+    async personio(get, slug, was, region) {
+        const root = `https://${slug}.jobs.personio.${region === 'com' ? 'com' : 'de'}`; let xml = await get(`${root}/xml?language=en`, 'text'); if (!xml || xml.gone) return xml; if (!xml.includes('<workzag-jobs')) return { gone: true };
+        if (!xml.includes('<position>')) { xml = await get(`${root}/xml`, 'text'); if (!xml || xml.gone) return xml; }
+        return { jobs: [...xml.matchAll(/<position>([\s\S]*?)<\/position>/g)].flatMap(([, p]) => { const head = p.replace(/<jobDescriptions>[\s\S]*?<\/jobDescriptions>/, ''); const title = tag(head, 'name'); const text = tag(head, 'jobDescriptionCombined') ?? [...p.matchAll(/<value>([\s\S]*?)<\/value>/g)].map((v) => v[1].replace(/<!\[CDATA\[|\]\]>/g, '')).join('\n'); const w = offer(plain(text), title); return w ? [[tag(head, 'id'), title, [...head.matchAll(/<office>([\s\S]*?)<\/office>/g)].map((m) => plain(m[1])), iso(tag(head, 'createdAt')), `${root}/job/${tag(head, 'id')}`, w]] : []; }) };
+    },
+    async teamtailor(get, slug) {
+        const root = `https://${slug.includes('.') ? slug.toLowerCase() : `${slug}.teamtailor.com`}`; const all = new Map();
+        for (let page = 1; page <= 20; page += 1) { const d = await get(`${root}/jobs.json?page=${page}`); if (!d || d.gone) return page === 1 ? d : null; const had = all.size; for (const j of d.items ?? []) all.set(j.id, j); if (all.size === had || (d.items ?? []).length < 100) break; }
+        return { jobs: [...all.values()].flatMap((j) => { const w = offer(plain(j.content_html), j.title); const at = [j._jobposting?.jobLocation ?? []].flat().map((l) => join(l.address?.addressLocality, countryLabel(l.address?.addressCountry) ?? l.address?.addressCountry)); return w ? [[j.id, j.title, at, iso(j.date_published), j.url, w]] : []; }) };
+    },
+    async pinpoint(get, slug) {
+        const d = await get(`https://${slug}.pinpointhq.com/postings.json`); if (!d || d.gone) return d;
+        return { jobs: (d.data ?? []).flatMap((j) => { const w = offer([j.description, j.key_responsibilities, j.skills_knowledge_expertise, j.benefits].map(plain).join('\n'), j.title); return w ? [[j.id, j.title, [join(...new Set([j.location?.city, j.location?.province, j.location?.name]))], today, j.url, w]] : []; }) };
     },
 };
 
@@ -92,7 +116,7 @@ const named = [...by].filter(([c, l]) => c && l.length >= 5).sort((a, b) => b[1]
 rmSync('countries', { recursive: true, force: true }); mkdirSync('countries', { recursive: true });
 for (const [c, l] of named) { const t = table(l, c, 1000, 40); writeFileSync(`countries/${slug(c)}.md`, `# Visa sponsorship jobs in ${countryLabel(c) === 'United States' ? 'the United States' : countryLabel(c) === 'United Kingdom' ? 'the United Kingdom' : countryLabel(c) === 'Netherlands' ? 'the Netherlands' : countryLabel(c)}\n\n${en(l.length)} open jobs, newest first. Updated ${date(today)}, ${today.slice(0, 4)}.${t.shown < l.length ? ` This page shows ${en(t.shown)}, and [the files](../README.md#files) have all of them.` : ''}\n\n${t.text}\n\n[All countries](../README.md)\n`); }
 // The companies behind the jobs, most jobs first.
-const home = (key) => { const [system, id] = key.split('|'); const s = enc(id); return system === 'greenhouse' ? `https://job-boards.greenhouse.io/${s}` : system === 'ashby' ? `https://jobs.ashbyhq.com/${s}` : `https://jobs.${system === 'lever-eu' ? 'eu.' : ''}lever.co/${s}`; };
+const home = (key) => { const [system, id] = key.split('|'); const s = enc(id); return system === 'greenhouse' ? `https://job-boards.greenhouse.io/${s}` : system === 'ashby' ? `https://jobs.ashbyhq.com/${s}` : system === 'workable' ? `https://apply.workable.com/${s}/` : system === 'recruitee' ? `https://${s}.recruitee.com` : system.startsWith('personio') ? `https://${s}.jobs.personio.${system.endsWith('com') ? 'com' : 'de'}` : system === 'teamtailor' ? `https://${id.includes('.') ? id : `${s}.teamtailor.com`}/jobs` : system === 'pinpoint' ? `https://${s}.pinpointhq.com` : `https://jobs.${system === 'lever-eu' ? 'eu.' : ''}lever.co/${s}`; };
 const groups = new Map(); for (const r of all) groups.set(r.key, [...(groups.get(r.key) ?? []), r]);
 const employers = [...groups].map(([key, l]) => ({ company: l[0].company, jobs: l.length, countries: [...new Set(l.flatMap((r) => r.countries))].map(countryLabel), newest: l[0].posted, careers: home(key), says: l[0].says })).sort((a, b) => b.jobs - a.jobs || a.company.localeCompare(b.company));
 const us = by.get('US') ?? []; const t = table(us, 'US', 200, 4); const firms = new Set(all.map((r) => r.company)).size;
@@ -120,7 +144,7 @@ ${t.text}
 
 ## How it works
 
-Once a day, [a script](https://github.com/listapal/public-job-board-apis/tree/main/daily) reads the public job feeds of ${en(companies.length)} companies on Greenhouse, Ashby and Lever. A job is listed only when its ad clearly offers a visa. Ads that say no, maybe or "case by case" are left out, and so are ads that don't mention it. Jobs leave the list when the company closes them.
+Once a day, [a script](https://github.com/listapal/public-job-board-apis/tree/main/daily) reads the public job feeds of ${en(companies.length)} companies on Greenhouse, Ashby, Lever, Workable, Recruitee, Personio, Teamtailor and Pinpoint. A job is listed only when its ad clearly offers a visa. Ads that say no, maybe or "case by case" are left out, and so are ads that don't mention it. Jobs leave the list when the company closes them.
 
 A company can change its mind, so read the ad before you apply. Found a mistake? [Open an issue](../../issues) with the link to the job.
 

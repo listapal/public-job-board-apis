@@ -1,6 +1,6 @@
 # Jobs that sponsor a visa
 
-`update.mjs` reads the public job feeds of about 9,800 companies on Greenhouse, Ashby and Lever, and writes a list of the jobs whose ad offers a visa. Run it again any time: it only reads what's new.
+`update.mjs` reads the public job feeds of about 20,600 companies on Greenhouse, Ashby, Lever, Workable, Recruitee, Personio, Teamtailor and Pinpoint, and writes a list of the jobs whose ad offers a visa. Run it again any time: it only reads what's new.
 
 ```
 node daily/test.mjs
