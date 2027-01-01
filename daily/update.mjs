@@ -1,5 +1,6 @@
 // Reads the public job feeds of every company in companies.txt and lists the jobs whose ad offers a visa.
 // Node 22, nothing to install. The list is written to the folder you run it from: node daily/update.mjs
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { countryLabel, countryOf } from './places.mjs';
 import { offer, plain } from './visa.mjs';
@@ -33,22 +34,24 @@ const READ = {
         const root = `https://boards-api.greenhouse.io/v1/boards/${enc(slug)}/jobs`; const list = await get(root); if (!list || list.gone) return list;
         const jobs = list.jobs ?? []; const known = new Set(was?.ids ?? []); const old = new Map((was?.jobs ?? []).map((j) => [j[0], j]));
         let full = null; if (jobs.some((j) => !known.has(j.id))) { full = await get(`${root}?content=true`); if (!full?.jobs) return null; }
-        const words = new Map((full?.jobs ?? []).map((j) => [j.id, offer(plain(j.content))])); const out = [];
+        const words = new Map((full?.jobs ?? []).map((j) => [j.id, offer(plain(j.content), j.title)])); const out = [];
         for (const j of jobs) { const w = words.has(j.id) ? words.get(j.id) : old.get(j.id)?.[5]; if (w) out.push([j.id, j.title, [j.location?.name], iso(j.first_published ?? j.updated_at), j.absolute_url, w]); }
         return { ids: jobs.map((j) => j.id), jobs: out };
     },
     async ashby(get, slug) {
         const d = await get(`https://api.ashbyhq.com/posting-api/job-board/${enc(slug)}`); if (!d || d.gone) return d;
-        return { jobs: (d.jobs ?? []).filter((j) => j.isListed !== false).flatMap((j) => { const w = offer(j.descriptionPlain ?? plain(j.descriptionHtml)); return w ? [[j.id, j.title, [j.location, ...(j.secondaryLocations ?? []).map((l) => l.location)], iso(j.publishedAt), j.jobUrl, w]] : []; }) };
+        return { jobs: (d.jobs ?? []).filter((j) => j.isListed !== false).flatMap((j) => { const w = offer(j.descriptionPlain ?? plain(j.descriptionHtml), j.title); return w ? [[j.id, j.title, [j.location, ...(j.secondaryLocations ?? []).map((l) => l.location)], iso(j.publishedAt), j.jobUrl, w]] : []; }) };
     },
     async lever(get, slug, was, region) {
         const d = await get(`https://api.${region === 'eu' ? 'eu.' : ''}lever.co/v0/postings/${enc(slug)}?mode=json`); if (!Array.isArray(d)) return d?.gone ? d : null;
-        return { jobs: d.flatMap((j) => { const w = offer([j.descriptionPlain, ...(j.lists ?? []).map((l) => `${l.text}\n${plain(l.content)}`), j.additionalPlain].join('\n')); return w ? [[j.id, j.text, j.categories?.allLocations ?? [j.categories?.location], iso(j.createdAt), j.hostedUrl, w]] : []; }) };
+        return { jobs: d.flatMap((j) => { const w = offer([j.descriptionPlain, ...(j.lists ?? []).map((l) => `${l.text}\n${plain(l.content)}`), j.additionalPlain].join('\n'), j.text); return w ? [[j.id, j.text, j.categories?.allLocations ?? [j.categories?.location], iso(j.createdAt), j.hostedUrl, w]] : []; }) };
     },
 };
 
 const companies = readFileSync(new URL('companies.txt', import.meta.url), 'utf8').split('\n').filter(Boolean).map((l) => { const [system, slug, name] = l.split('|'); const [kind, region] = system.split('-'); return { key: `${system}|${slug}`, kind, region, slug, name: name || slug }; });
-const before = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : {}; const after = {}; const count = { read: 0, kept: 0, gone: 0, failed: 0 };
+// When the rules change, every ad is read again.
+const RULES = createHash('sha1').update(readFileSync(new URL('visa.mjs', import.meta.url))).digest('hex').slice(0, 8);
+const saved = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : {}; const before = saved.rules === RULES ? saved.boards : {}; const after = {}; const count = { read: 0, kept: 0, gone: 0, failed: 0 };
 await Promise.all(Object.keys(HOSTS).map(async (kind) => {
     const get = line(HOSTS[kind]); const queue = companies.filter((c) => c.kind === kind).slice(0, LIMIT);
     // Three readers share one line, so a slow answer doesn't hold up the rest.
@@ -72,8 +75,8 @@ for (const c of companies) for (const [, title, places, date, link, words] of af
 }
 for (const r of rows.values()) r.countries = [...new Set(r.places.map(countryOf).filter(Boolean))];
 const all = [...rows.values()].sort((a, b) => b.posted.localeCompare(a.posted) || a.company.localeCompare(b.company));
-const last = existsSync('jobs.json') ? JSON.parse(readFileSync('jobs.json', 'utf8')).length : 0; if (all.length < last / 2) throw new Error(`Only ${all.length} jobs, ${last} last time. Nothing was changed.`);
-mkdirSync('.state', { recursive: true }); writeFileSync(STATE, JSON.stringify(after));
+const last = existsSync('jobs.json') ? JSON.parse(readFileSync('jobs.json', 'utf8')).length : 0; if (saved.rules === RULES && all.length < last / 2) throw new Error(`Only ${all.length} jobs, ${last} last time. Nothing was changed.`);
+mkdirSync('.state', { recursive: true }); writeFileSync(STATE, JSON.stringify({ rules: RULES, boards: after }));
 
 const en = (n) => n.toLocaleString('en-US'); const cell = (s) => tidy(s).replace(/[\\`*_[\]<>|~#]/g, (m) => `\\${m}`).replace(/@/g, '@\u200b').replace(/:\/\//g, '\u200b://');
 const place = (r, code) => { const own = code ? r.places.filter((p) => countryOf(p) === code) : r.places; const l = own.length ? own : r.places; return `${cell(l[0] ?? 'Not given')}${l.length > 1 ? ` and ${l.length - 1} more` : ''}`; };
