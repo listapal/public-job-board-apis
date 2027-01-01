@@ -68,7 +68,7 @@ const READ = {
     },
     async pinpoint(get, slug) {
         const d = await get(`https://${slug}.pinpointhq.com/postings.json`); if (!d || d.gone) return d;
-        return { jobs: (d.data ?? []).flatMap((j) => { const w = offer([j.description, j.key_responsibilities, j.skills_knowledge_expertise, j.benefits].map(plain).join('\n'), j.title); return w ? [[j.id, j.title, [join(...new Set([j.location?.city, j.location?.province, j.location?.name]))], today, j.url, w]] : []; }) };
+        return { jobs: (d.data ?? []).flatMap((j) => { const w = offer([j.description, j.key_responsibilities, j.skills_knowledge_expertise, j.benefits].map(plain).join('\n'), j.title); return w ? [[j.id, j.title, [j.location?.name || join(j.location?.city, j.location?.province)], '', j.url, w]] : []; }) };
     },
 };
 
