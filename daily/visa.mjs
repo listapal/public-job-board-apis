@@ -27,18 +27,19 @@ const DUTY = /\b(?:HR|human resources|people (?:operations|ops|program|partner|s
 const calm = (s) => s.replace(/\bU\.\s?S\.(?:\s?A\.)?/g, 'US').replace(/\bU\.\s?K\.?/g, 'UK').replace(/\b(e\.g|i\.e|etc|ex|incl|approx|vs)\./gi, (m, w) => w.replace('.', ''));
 
 const short = (s, at, size) => { const words = s.split(' '); if (words.length <= 14) return s; let n = 0; let i = 0; while (i < words.length && n + words[i].length < at) { n += words[i].length + 1; i += 1; } const from = Math.max(0, Math.min(i - 2, words.length - 14)); return `${from ? '… ' : ''}${words.slice(from, from + 14).join(' ')}${from + 14 < words.length ? ' …' : ''}`; };
-/** The words that offer a visa, at most 14 of them, or null. One clear "no" anywhere in the ad outweighs everything. */
-export function offer(text, title = '') {
+/** The words that offer a visa, at most 14 of them, false for a clear "no", or null when the ad doesn't say. One "no" anywhere outweighs everything. */
+export function stance(text, title = '') {
+    if (!TOPIC.test(text ?? '')) return null;
     let found = null; const lines = calm(String(text ?? '')).split('\n'); const duty = DUTY.test(title);
     for (const [n, line] of lines.entries()) {
         if (!TOPIC.test(line)) continue;
         // A heading with the answer below it, and a sentence that goes on from the line above.
-        if (/^\W*(?:visa |work |H-?1B )?(?:sponsorship|visas?)\W*$/i.test(line) && /^\W*(?:no\b|none|not |n\/a|unavailable|unfortunately)/i.test(lines[n + 1] ?? '')) return null;
-        if (/^[a-z]/.test(line) && /[^.!?:;]$/.test(lines[n - 1] ?? '') && NO.test(lines[n - 1]) && lines[n - 1].length > 25) return null;
+        if (/^\W*(?:visa |work |H-?1B )?(?:sponsorship|visas?)\W*$/i.test(line) && /^\W*(?:no\b|none|not |n\/a|unavailable|unfortunately)/i.test(lines[n + 1] ?? '')) return false;
+        if (/^[a-z]/.test(line) && /[^.!?:;]$/.test(lines[n - 1] ?? '') && NO.test(lines[n - 1]) && lines[n - 1].length > 25) return false;
         const clearance = /\b(?:clearance|licen[cs]|certificat|qualification|accreditat|training|degree)/i.test(line);
         for (let s of line.split(/(?<=[.!?])\s+(?![a-z])|(?<=;)\s+/)) {
             s = s.trim(); if (!TOPIC.test(s)) continue; const mild = s.replace(MILD, ''); if (!mild.trim()) continue;
-            if ((ABOUT.test(mild) || /sponsorship/i.test(mild)) && NO.test(mild)) { if (/sponsor|visa|H-?1B/i.test(mild)) return null; continue; }
+            if ((ABOUT.test(mild) || /sponsorship/i.test(mild)) && NO.test(mild)) { if (/sponsor|visa|H-?1B/i.test(mild)) return false; continue; }
             if (s.endsWith('?') || MAY.test(s) || found) continue;
             if (/\bsponsor/i.test(s) && !ABOUT.test(s) && (clearance || /\b(?:financial|study|tuition) sponsorship/i.test(s) || !/sponsorship (?:is )?(?:available|offered|provided)/i.test(s))) continue; // the sponsor of a project, a study or a team
             if (/\b(?:event|executive|brand|clinical|sports?|athlete|corporate|study|conference|partner(?:ship)?|trial) sponsor|sponsorships? (?:deals?|sales|packages?|opportunit|activation|strateg|partner)/i.test(s)) continue;
@@ -51,3 +52,5 @@ export function offer(text, title = '') {
     }
     return found;
 }
+/** Only the words of an offer, or null. */
+export const offer = (text, title) => stance(text, title) || null;
