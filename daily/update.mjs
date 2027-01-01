@@ -131,7 +131,7 @@ A company can change its mind, so read the ad before you apply. Found a mistake?
 
 Made by [Listapal](https://listapal.pages.dev). The company list is based on [ats-job-boards](https://github.com/storesignalhq/ats-job-boards) by StoreSignal and [ats-career-boards](https://github.com/7bshiup/ats-career-boards) by 7bshiup, both [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with our own additions and changes.
 `);
-const data = all.map((r) => ({ company: r.company, title: r.title, places: r.places, countries: r.countries, posted: r.posted, link: r.link, says: r.says }));
+const data = all.map((r) => ({ company: r.company, title: r.title, places: r.places, at: r.places.map((p) => countryOf(p) ?? ''), countries: r.countries, posted: r.posted, link: r.link, says: r.says }));
 writeFileSync('jobs.json', `[\n${data.map((r) => JSON.stringify(r)).join(',\n')}\n]\n`);
 const field = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 writeFileSync('jobs.csv', `\ufeffCompany,Job,Places,Countries,Posted,The ad says,Link\n${data.map((r) => [r.company, r.title, r.places.join('; '), r.countries.map(countryLabel).join('; '), r.posted, r.says, r.link].map(field).join(',')).join('\n')}\n`);
