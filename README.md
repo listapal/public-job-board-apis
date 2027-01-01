@@ -58,6 +58,8 @@ The folder [daily](daily) has a bigger example: it reads 9,800 companies and lis
 
 ## If you'd rather not build it
 
+Made with these feeds: [visa-sponsorship-jobs](https://github.com/listapal/visa-sponsorship-jobs), every open job whose ad offers a visa, updated each day by [one script](daily).
+
 We also make a paid tool that searches 37,000+ companies on these systems at once by title, place, pay or skill: [Career Site & ATS Jobs API](https://apify.com/listapal/career-page-jobs-scraper) on Apify, about $2 per 1,000 jobs. It works from [n8n](n8n) and from [Claude, ChatGPT and Cursor](ai).
 
 ## Corrections
