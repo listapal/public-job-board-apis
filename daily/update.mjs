@@ -1,0 +1,125 @@
+// Reads the public job feeds of every company in companies.txt and lists the jobs whose ad offers a visa.
+// Node 22, nothing to install. The list is written to the folder you run it from: node daily/update.mjs
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { countryLabel, countryOf } from './places.mjs';
+import { offer, plain } from './visa.mjs';
+
+const AGENT = 'Mozilla/5.0 (compatible; ListapalVisaJobs/1.0; +https://github.com/listapal/visa-sponsorship-jobs)';
+const STATE = '.state/jobs.json'; const DAY = 86400000; const now = Date.now(); const today = new Date(now).toISOString().slice(0, 10);
+const STOP = now + Number(process.env.MINUTES ?? 150) * 60000; const LIMIT = Number(process.env.COMPANIES ?? Infinity);
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }); const enc = encodeURIComponent;
+const iso = (v) => { const t = typeof v === 'number' ? v : Date.parse(v ?? ''); return Number.isFinite(t) && t > 0 && t < now + DAY ? new Date(t).toISOString().slice(0, 10) : ''; };
+
+// One request at a time per system, with a pause in between. Slower still when a system says so.
+const HOSTS = { greenhouse: 130, ashby: 260, lever: 260 };
+function line(gap) {
+    let next = 0; let pause = gap; let refused = 0;
+    return async (url) => {
+        for (let i = 0; i < 4; i += 1) {
+            const at = Math.max(Date.now(), next); next = at + pause; await sleep(at - Date.now()); if (Date.now() > STOP || refused > 40) return null;
+            try {
+                const r = await fetch(url, { headers: { 'user-agent': AGENT, accept: 'application/json' }, signal: AbortSignal.timeout(40000) });
+                if (r.ok) { refused = 0; return await r.json(); } if (r.status === 404 || r.status === 410) return { gone: true };
+                if (r.status === 429 || r.status === 403) { refused += 1; pause = Math.min(pause * 1.5, 5000); const s = Number(r.headers.get('retry-after')); next = Date.now() + Math.min((s > 0 ? s : 20 * (i + 1)) * 1000, 120000); } else if (r.status < 500) return null;
+            } catch { await sleep(1500 * (i + 1)); }
+        }
+        return null;
+    };
+}
+
+// Each reader gives [id, title, places, date, link, the words that offer a visa] for the jobs that do, and the IDs of all jobs it has read.
+const READ = {
+    async greenhouse(get, slug, was) {
+        const root = `https://boards-api.greenhouse.io/v1/boards/${enc(slug)}/jobs`; const list = await get(root); if (!list || list.gone) return list;
+        const jobs = list.jobs ?? []; const known = new Set(was?.ids ?? []); const old = new Map((was?.jobs ?? []).map((j) => [j[0], j]));
+        let full = null; if (jobs.some((j) => !known.has(j.id))) { full = await get(`${root}?content=true`); if (!full?.jobs) return null; }
+        const words = new Map((full?.jobs ?? []).map((j) => [j.id, offer(plain(j.content))])); const out = [];
+        for (const j of jobs) { const w = words.has(j.id) ? words.get(j.id) : old.get(j.id)?.[5]; if (w) out.push([j.id, j.title, [j.location?.name], iso(j.first_published ?? j.updated_at), j.absolute_url, w]); }
+        return { ids: jobs.map((j) => j.id), jobs: out };
+    },
+    async ashby(get, slug) {
+        const d = await get(`https://api.ashbyhq.com/posting-api/job-board/${enc(slug)}`); if (!d || d.gone) return d;
+        return { jobs: (d.jobs ?? []).filter((j) => j.isListed !== false).flatMap((j) => { const w = offer(j.descriptionPlain ?? plain(j.descriptionHtml)); return w ? [[j.id, j.title, [j.location, ...(j.secondaryLocations ?? []).map((l) => l.location)], iso(j.publishedAt), j.jobUrl, w]] : []; }) };
+    },
+    async lever(get, slug, was, region) {
+        const d = await get(`https://api.${region === 'eu' ? 'eu.' : ''}lever.co/v0/postings/${enc(slug)}?mode=json`); if (!Array.isArray(d)) return d?.gone ? d : null;
+        return { jobs: d.flatMap((j) => { const w = offer([j.descriptionPlain, ...(j.lists ?? []).map((l) => `${l.text}\n${plain(l.content)}`), j.additionalPlain].join('\n')); return w ? [[j.id, j.text, j.categories?.allLocations ?? [j.categories?.location], iso(j.createdAt), j.hostedUrl, w]] : []; }) };
+    },
+};
+
+const companies = readFileSync(new URL('companies.txt', import.meta.url), 'utf8').split('\n').filter(Boolean).map((l) => { const [system, slug, name] = l.split('|'); const [kind, region] = system.split('-'); return { key: `${system}|${slug}`, kind, region, slug, name: name || slug }; });
+const before = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : {}; const after = {}; const count = { read: 0, kept: 0, gone: 0, failed: 0 };
+await Promise.all(Object.keys(HOSTS).map(async (kind) => {
+    const get = line(HOSTS[kind]); const queue = companies.filter((c) => c.kind === kind).slice(0, LIMIT);
+    // Three readers share one line, so a slow answer doesn't hold up the rest.
+    await Promise.all([0, 1, 2].map(async () => {
+        for (let c = queue.shift(); c; c = queue.shift()) {
+            const was = before[c.key]; let r = null; try { r = await READ[kind](get, c.slug, was, c.region); } catch (e) { console.log(`${c.key}: ${e.message}`); }
+            if (r?.gone) { count.gone += 1; continue; }
+            if (r) { count.read += 1; after[c.key] = { ...r, day: today }; } else { count.failed += 1; if (was && now - Date.parse(was.day) < 7 * DAY) { after[c.key] = was; count.kept += 1; } }
+            if (count.read % 500 === 0 && r) console.log(`${new Date().toISOString().slice(11, 19)} ${JSON.stringify(count)}`);
+        }
+    }));
+}));
+console.log(JSON.stringify(count)); if (!count.read) throw new Error('Nothing could be read');
+
+// The same job in several cities is one row.
+const tidy = (s) => String(s ?? '').replace(/\s+/g, ' ').trim(); const rows = new Map();
+for (const c of companies) for (const [, title, places, date, link, words] of after[c.key]?.jobs ?? []) {
+    if (!/^https:\/\/[^\s<>()|"']+$/.test(link ?? '') || !tidy(title)) continue; const id = `${c.key}|${tidy(title).toLowerCase()}`;
+    const r = rows.get(id) ?? { company: tidy(c.name), title: tidy(title), places: [], countries: [], posted: date, link, says: tidy(words) }; if (!rows.has(id)) rows.set(id, r);
+    for (const p of places ?? []) { const t = tidy(p).slice(0, 90); if (t && !r.places.includes(t)) r.places.push(t); } if (date > r.posted) Object.assign(r, { posted: date, link });
+}
+for (const r of rows.values()) r.countries = [...new Set(r.places.map(countryOf).filter(Boolean))];
+const all = [...rows.values()].sort((a, b) => b.posted.localeCompare(a.posted) || a.company.localeCompare(b.company));
+const last = existsSync('jobs.json') ? JSON.parse(readFileSync('jobs.json', 'utf8')).length : 0; if (all.length < last / 2) throw new Error(`Only ${all.length} jobs, ${last} last time. Nothing was changed.`);
+mkdirSync('.state', { recursive: true }); writeFileSync(STATE, JSON.stringify(after));
+
+const en = (n) => n.toLocaleString('en-US'); const cell = (s) => tidy(s).replace(/[\\`*_[\]<>|~#]/g, (m) => `\\${m}`).replace(/@/g, '@\u200b').replace(/:\/\//g, '\u200b://');
+const place = (r, code) => { const own = code ? r.places.filter((p) => countryOf(p) === code) : r.places; const l = own.length ? own : r.places; return `${cell(l[0] ?? 'Not given')}${l.length > 1 ? ` and ${l.length - 1} more` : ''}`; };
+function table(list, code, most, each) {
+    const n = new Map(); const out = []; for (const r of list) { const k = (n.get(r.company) ?? 0) + 1; n.set(r.company, k); if (k > each || out.length >= most) continue; out.push(`| ${cell(r.company)} | [${cell(r.title)}](${r.link}) | ${place(r, code)} | ${cell(r.says)} | ${r.posted} |`); }
+    return { text: ['| Company | Job | Place | The ad says | Posted |', '|---|---|---|---|---|', ...out].join('\n'), shown: out.length };
+}
+const by = new Map(); for (const r of all) for (const c of r.countries.length ? r.countries : ['']) by.set(c, [...(by.get(c) ?? []), r]);
+const named = [...by].filter(([c, l]) => c && l.length >= 5).sort((a, b) => b[1].length - a[1].length); const slug = (c) => countryLabel(c).toLowerCase().replace(/[^a-z]+/g, '-');
+rmSync('countries', { recursive: true, force: true }); mkdirSync('countries', { recursive: true });
+for (const [c, l] of named) { const t = table(l, c, 1000, 40); writeFileSync(`countries/${slug(c)}.md`, `# Visa sponsorship jobs in ${countryLabel(c) === 'United States' ? 'the United States' : countryLabel(c) === 'United Kingdom' ? 'the United Kingdom' : countryLabel(c) === 'Netherlands' ? 'the Netherlands' : countryLabel(c)}\n\n${en(l.length)} open jobs, newest first. Updated ${today}.${t.shown < l.length ? ` This page shows ${en(t.shown)}, and [the files](../README.md#files) have all of them.` : ''}\n\n${t.text}\n\n[All countries](../README.md)\n`); }
+const us = by.get('US') ?? []; const t = table(us, 'US', 250, 6); const firms = new Set(all.map((r) => r.company)).size;
+writeFileSync('README.md', `# Visa sponsorship jobs
+
+**${en(all.length)} open jobs at ${en(firms)} companies whose ad says they sponsor a visa.** Updated every day, last on ${today}.
+
+Each job comes straight from the company's own career page, and you can see the words in the ad that offer the visa.
+
+**By country:** ${named.map(([c, l]) => `[${countryLabel(c)}](countries/${slug(c)}.md) ${en(l.length)}`).join(', ')}
+
+## Newest in the United States
+
+${t.text}
+
+[All ${en(us.length)} in the United States](countries/united-states.md)
+
+## Files
+
+- [jobs.csv](jobs.csv), for Excel and Google Sheets
+- [jobs.json](jobs.json), for your own app
+
+## How it works
+
+Once a day, [a script](https://github.com/listapal/public-job-board-apis/tree/main/daily) reads the public job feeds of ${en(companies.length)} companies on Greenhouse, Ashby and Lever. A job is listed only when its ad clearly offers a visa. Ads that say no, maybe or "case by case" are left out, and so are ads that don't mention it. Jobs leave the list when the company closes them.
+
+A company can change its mind, so read the ad before you apply. Found a mistake? [Open an issue](../../issues) with the link to the job.
+
+## Search more jobs
+
+- [Career Site Jobs](https://apify.com/listapal/career-page-jobs-scraper/examples/visa-sponsorship-jobs) searches 1.1 million jobs at 37,000+ companies by title, place, pay and visa. Free preview.
+- [What software does a company use?](https://listapal.pages.dev/company-software-lookup) Look it up before your interview. Free.
+
+Made by [Listapal](https://listapal.pages.dev). The company list is based on [ats-job-boards](https://github.com/storesignalhq/ats-job-boards) by StoreSignal and [ats-career-boards](https://github.com/7bshiup/ats-career-boards) by 7bshiup, both [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with our own additions and changes.
+`);
+const data = all.map((r) => ({ company: r.company, title: r.title, places: r.places, countries: r.countries, posted: r.posted, link: r.link, says: r.says }));
+writeFileSync('jobs.json', `[\n${data.map((r) => JSON.stringify(r)).join(',\n')}\n]\n`);
+const field = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+writeFileSync('jobs.csv', `\ufeffCompany,Job,Places,Countries,Posted,The ad says,Link\n${data.map((r) => [r.company, r.title, r.places.join('; '), r.countries.map(countryLabel).join('; '), r.posted, r.says, r.link].map(field).join(',')).join('\n')}\n`);
+console.log(`${all.length} jobs at ${firms} companies, ${named.slice(0, 6).map(([c, l]) => `${c} ${l.length}`).join(', ')}`);

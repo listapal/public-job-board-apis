@@ -44,6 +44,8 @@ Replace `{company}` with the company's ID on that system.
 python jobs.py greenhouse:stripe ashby:ramp lever:palantir > jobs.json
 ```
 
+The folder [daily](daily) has a bigger example: it reads 9,800 companies a day and lists the [jobs that sponsor a visa](https://github.com/listapal/visa-sponsorship-jobs).
+
 ## Being a good guest
 
 - A few requests a second is fine for most systems. Slow down when you get a 429 answer.
@@ -56,7 +58,7 @@ python jobs.py greenhouse:stripe ashby:ramp lever:palantir > jobs.json
 
 ## If you'd rather not build it
 
-We also make a paid tool that searches 31,000+ of these boards at once by title, place, pay or skill: [Career Site & ATS Jobs API](https://apify.com/listapal/career-page-jobs-scraper) on Apify, about $2 per 1,000 jobs. It works from [n8n](n8n) and from [Claude, ChatGPT and Cursor](ai).
+We also make a paid tool that searches 37,000+ companies on these systems at once by title, place, pay or skill: [Career Site & ATS Jobs API](https://apify.com/listapal/career-page-jobs-scraper) on Apify, about $2 per 1,000 jobs. It works from [n8n](n8n) and from [Claude, ChatGPT and Cursor](ai).
 
 ## Corrections
 
