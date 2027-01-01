@@ -1,6 +1,6 @@
-# Daily lists
+# Jobs that sponsor a visa
 
-`update.mjs` reads the public job feeds of about 9,800 companies on Greenhouse, Ashby and Lever, and writes a list of the jobs whose ad offers a visa. It makes [visa-sponsorship-jobs](https://github.com/listapal/visa-sponsorship-jobs) every day.
+`update.mjs` reads the public job feeds of about 9,800 companies on Greenhouse, Ashby and Lever, and writes a list of the jobs whose ad offers a visa. Run it again any time: it only reads what's new.
 
 ```
 node daily/test.mjs

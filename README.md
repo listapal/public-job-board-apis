@@ -44,7 +44,7 @@ Replace `{company}` with the company's ID on that system.
 python jobs.py greenhouse:stripe ashby:ramp lever:palantir > jobs.json
 ```
 
-The folder [daily](daily) has a bigger example: it reads 9,800 companies a day and lists the [jobs that sponsor a visa](https://github.com/listapal/visa-sponsorship-jobs).
+The folder [daily](daily) has a bigger example: it reads 9,800 companies and lists the jobs whose ad offers a visa.
 
 ## Being a good guest
 
