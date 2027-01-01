@@ -78,26 +78,31 @@ const all = [...rows.values()].sort((a, b) => b.posted.localeCompare(a.posted) |
 const last = existsSync('jobs.json') ? JSON.parse(readFileSync('jobs.json', 'utf8')).length : 0; if (saved.rules === RULES && all.length < last / 2) throw new Error(`Only ${all.length} jobs, ${last} last time. Nothing was changed.`);
 mkdirSync('.state', { recursive: true }); writeFileSync(STATE, JSON.stringify({ rules: RULES, boards: after }));
 
+const date = (d) => (d ? new Date(d).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', ...(d.slice(0, 4) === today.slice(0, 4) || now - Date.parse(d) < 300 * DAY ? {} : { year: 'numeric' }) }) : '');
 const en = (n) => n.toLocaleString('en-US'); const cell = (s) => tidy(s).replace(/[\\`*_[\]<>|~#]/g, (m) => `\\${m}`).replace(/@/g, '@\u200b').replace(/:\/\//g, '\u200b://');
+// The words in the ad, shown when you point at the job.
+const tip = (s) => tidy(s).replace(/["\\|<>`]/g, '').replace(/[[\]()]/g, ' ').replace(/@/g, '');
 const place = (r, code) => { const own = code ? r.places.filter((p) => countryOf(p) === code) : r.places; const l = own.length ? own : r.places; return `${cell(l[0] ?? 'Not given')}${l.length > 1 ? ` and ${l.length - 1} more` : ''}`; };
 function table(list, code, most, each) {
-    const n = new Map(); const out = []; for (const r of list) { const k = (n.get(r.company) ?? 0) + 1; n.set(r.company, k); if (k > each || out.length >= most) continue; out.push(`| ${cell(r.company)} | [${cell(r.title)}](${r.link}) | ${place(r, code)} | ${cell(r.says)} | ${r.posted} |`); }
-    return { text: ['| Company | Job | Place | The ad says | Posted |', '|---|---|---|---|---|', ...out].join('\n'), shown: out.length };
+    const n = new Map(); const out = []; for (const r of list) { const k = (n.get(r.company) ?? 0) + 1; n.set(r.company, k); if (k > each || out.length >= most) continue; out.push(`| [${cell(r.title)}](${r.link} "${tip(r.says)}") | ${cell(r.company)} | ${place(r, code)} | ${date(r.posted)} |`); }
+    return { text: ['| Job | Company | Place | Posted |', '|---|---|---|---|', ...out].join('\n'), shown: out.length };
 }
 const by = new Map(); for (const r of all) for (const c of r.countries.length ? r.countries : ['']) by.set(c, [...(by.get(c) ?? []), r]);
 const named = [...by].filter(([c, l]) => c && l.length >= 5).sort((a, b) => b[1].length - a[1].length); const slug = (c) => countryLabel(c).toLowerCase().replace(/[^a-z]+/g, '-');
 rmSync('countries', { recursive: true, force: true }); mkdirSync('countries', { recursive: true });
-for (const [c, l] of named) { const t = table(l, c, 1000, 40); writeFileSync(`countries/${slug(c)}.md`, `# Visa sponsorship jobs in ${countryLabel(c) === 'United States' ? 'the United States' : countryLabel(c) === 'United Kingdom' ? 'the United Kingdom' : countryLabel(c) === 'Netherlands' ? 'the Netherlands' : countryLabel(c)}\n\n${en(l.length)} open jobs, newest first. Updated ${today}.${t.shown < l.length ? ` This page shows ${en(t.shown)}, and [the files](../README.md#files) have all of them.` : ''}\n\n${t.text}\n\n[All countries](../README.md)\n`); }
+for (const [c, l] of named) { const t = table(l, c, 1000, 40); writeFileSync(`countries/${slug(c)}.md`, `# Visa sponsorship jobs in ${countryLabel(c) === 'United States' ? 'the United States' : countryLabel(c) === 'United Kingdom' ? 'the United Kingdom' : countryLabel(c) === 'Netherlands' ? 'the Netherlands' : countryLabel(c)}\n\n${en(l.length)} open jobs, newest first. Updated ${date(today)}, ${today.slice(0, 4)}.${t.shown < l.length ? ` This page shows ${en(t.shown)}, and [the files](../README.md#files) have all of them.` : ''}\n\n${t.text}\n\n[All countries](../README.md)\n`); }
 // The companies behind the jobs, most jobs first.
 const home = (key) => { const [system, id] = key.split('|'); const s = enc(id); return system === 'greenhouse' ? `https://job-boards.greenhouse.io/${s}` : system === 'ashby' ? `https://jobs.ashbyhq.com/${s}` : `https://jobs.${system === 'lever-eu' ? 'eu.' : ''}lever.co/${s}`; };
 const groups = new Map(); for (const r of all) groups.set(r.key, [...(groups.get(r.key) ?? []), r]);
 const employers = [...groups].map(([key, l]) => ({ company: l[0].company, jobs: l.length, countries: [...new Set(l.flatMap((r) => r.countries))].map(countryLabel), newest: l[0].posted, careers: home(key), says: l[0].says })).sort((a, b) => b.jobs - a.jobs || a.company.localeCompare(b.company));
-const us = by.get('US') ?? []; const t = table(us, 'US', 250, 6); const firms = new Set(all.map((r) => r.company)).size;
+const us = by.get('US') ?? []; const t = table(us, 'US', 200, 4); const firms = new Set(all.map((r) => r.company)).size;
 writeFileSync('README.md', `# Visa sponsorship jobs
 
-**${en(all.length)} open jobs at ${en(firms)} companies whose ad says they sponsor a visa.** Updated every day, last on ${today}.
+**${en(all.length)} open jobs at ${en(firms)} companies whose ad says they sponsor a visa.** Updated every day, last on ${date(today)}, ${today.slice(0, 4)}.
 
-Each job comes straight from the company's own career page, and you can see the words in the ad that offer the visa.
+### [Search all jobs](https://listapal.pages.dev/visa-sponsorship-jobs)
+
+Each job comes straight from the company's own career page. Point at a job to see what its ad says about the visa. Star this page to find it again tomorrow.
 
 **By country:** ${named.map(([c, l]) => `[${countryLabel(c)}](countries/${slug(c)}.md) ${en(l.length)}`).join(', ')}
 
