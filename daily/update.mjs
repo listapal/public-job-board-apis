@@ -7,22 +7,22 @@ import { offer, plain } from './visa.mjs';
 
 const AGENT = 'Mozilla/5.0 (compatible; ListapalVisaJobs/1.0; +https://github.com/listapal/visa-sponsorship-jobs)';
 const STATE = '.state/jobs.json'; const DAY = 86400000; const now = Date.now(); const today = new Date(now).toISOString().slice(0, 10);
-const STOP = now + Number(process.env.MINUTES ?? 150) * 60000; const LIMIT = Number(process.env.COMPANIES ?? Infinity);
+const STOP = now + Number(process.env.MINUTES ?? 120) * 60000; const LIMIT = Number(process.env.COMPANIES ?? Infinity);
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }); const enc = encodeURIComponent;
 const iso = (v) => { const t = typeof v === 'number' ? v : Date.parse(v ?? ''); return Number.isFinite(t) && t > 0 && t < now + DAY ? new Date(t).toISOString().slice(0, 10) : ''; };
 
 // One request at a time per system, with a pause in between. Slower still when a system says so.
 const HOSTS = { greenhouse: 130, ashby: 260, lever: 260, workable: 1300, recruitee: 350, personio: 350, teamtailor: 350, pinpoint: 500 };
-function line(gap) {
-    let next = 0; let pause = gap; let refused = 0;
+function line(gap, why) {
+    const note = (k) => { why[k] = (why[k] ?? 0) + 1; }; let next = 0; let pause = gap; let refused = 0;
     return async (url, as = 'json') => {
         for (let i = 0; i < 4; i += 1) {
-            const at = Math.max(Date.now(), next); next = at + pause; await sleep(at - Date.now()); if (Date.now() > STOP || refused > 40) return null;
+            const at = Math.max(Date.now(), next); next = at + pause; await sleep(at - Date.now()); if (Date.now() > STOP || refused > 40) { note(refused > 40 ? 'given up' : 'out of time'); return null; }
             try {
                 const r = await fetch(url, { headers: { 'user-agent': AGENT, accept: as === 'json' ? 'application/json' : 'application/xml, text/xml, */*' }, signal: AbortSignal.timeout(40000) });
                 if (r.ok) { refused = 0; return await r[as](); } if (r.status === 404 || r.status === 410) return { gone: true };
-                if (r.status === 429 || r.status === 403) { refused += 1; pause = Math.min(pause * 1.5, 5000); const s = Number(r.headers.get('retry-after')); next = Date.now() + Math.min((s > 0 ? s : 20 * (i + 1)) * 1000, 120000); } else if (r.status < 500) return null;
-            } catch { await sleep(1500 * (i + 1)); }
+                note(r.status); if (r.status === 429 || r.status === 403) { refused += 1; pause = Math.min(pause * 1.5, 5000); const s = Number(r.headers.get('retry-after')); next = Date.now() + Math.min((s > 0 ? s : 20 * (i + 1)) * 1000, 120000); } else if (r.status < 500) return null;
+            } catch (e) { const k = e.cause?.code ?? e.name; note(k); if (/ENOTFOUND|CERT|ALTNAME|EPROTO|SyntaxError/.test(k)) return null; await sleep(1500 * (i + 1)); }
         }
         return null;
     };
@@ -75,18 +75,22 @@ const READ = {
 const companies = readFileSync(new URL('companies.txt', import.meta.url), 'utf8').split('\n').filter(Boolean).map((l) => { const [system, slug, name] = l.split('|'); const [kind, region] = system.split('-'); return { key: `${system}|${slug}`, kind, region, slug, name: name || slug }; });
 // When the rules change, every ad is read again.
 const RULES = createHash('sha1').update(readFileSync(new URL('visa.mjs', import.meta.url))).digest('hex').slice(0, 8);
-const saved = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : {}; const before = saved.rules === RULES ? saved.boards : {}; const after = {}; const count = { read: 0, kept: 0, gone: 0, failed: 0 };
+const saved = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : {}; const before = saved.rules === RULES ? saved.boards : {}; const after = {}; const seen = saved.seen ?? {};
+const age = (d) => (d ? (now - Date.parse(d)) / DAY : 999); const count = { read: 0, kept: 0, gone: 0, failed: 0 };
 await Promise.all(Object.keys(HOSTS).map(async (kind) => {
-    const get = line(HOSTS[kind]); const queue = companies.filter((c) => c.kind === kind).slice(0, LIMIT);
+    const why = {}; const had = { read: 0, gone: 0, failed: 0 }; const get = line(HOSTS[kind], why); const began = Date.now();
+    // The ones we haven't read for the longest time come first. A closed career page is tried again after two weeks.
+    const turn = (c) => before[c.key]?.day ?? seen[c.key]?.[0] ?? ''; const queue = companies.filter((c) => c.kind === kind && !(seen[c.key]?.[1] === 'gone' && age(seen[c.key][0]) < 14)).sort((a, b) => turn(a).localeCompare(turn(b))).slice(0, LIMIT);
     // Three readers share one line, so a slow answer doesn't hold up the rest.
     await Promise.all([0, 1, 2].map(async () => {
         for (let c = queue.shift(); c; c = queue.shift()) {
             const was = before[c.key]; let r = null; try { r = await READ[kind](get, c.slug, was, c.region); } catch (e) { console.log(`${c.key}: ${e.message}`); }
-            if (r?.gone) { count.gone += 1; continue; }
-            if (r) { count.read += 1; after[c.key] = { ...r, day: today }; } else { count.failed += 1; if (was && now - Date.parse(was.day) < 7 * DAY) { after[c.key] = was; count.kept += 1; } }
+            if (r?.gone) { count.gone += 1; had.gone += 1; seen[c.key] = [today, 'gone']; continue; }
+            if (r) { count.read += 1; had.read += 1; delete seen[c.key]; after[c.key] = { ...r, day: today }; } else { count.failed += 1; had.failed += 1; if (Date.now() < STOP) seen[c.key] = [today, 'failed']; if (was && now - Date.parse(was.day) < 7 * DAY) { after[c.key] = was; count.kept += 1; } }
             if (count.read % 500 === 0 && r) console.log(`${new Date().toISOString().slice(11, 19)} ${JSON.stringify(count)}`);
         }
     }));
+    console.log(`${kind}: ${Math.round((Date.now() - began) / 60000)} min ${JSON.stringify(had)} ${JSON.stringify(why)}`);
 }));
 console.log(JSON.stringify(count)); if (!count.read) throw new Error('Nothing could be read');
 
@@ -100,7 +104,7 @@ for (const c of companies) for (const [, title, places, date, link, words] of af
 for (const r of rows.values()) r.countries = [...new Set(r.places.map(countryOf).filter(Boolean))];
 const all = [...rows.values()].sort((a, b) => b.posted.localeCompare(a.posted) || a.company.localeCompare(b.company));
 const last = existsSync('jobs.json') ? JSON.parse(readFileSync('jobs.json', 'utf8')).length : 0; if (saved.rules === RULES && all.length < last / 2) throw new Error(`Only ${all.length} jobs, ${last} last time. Nothing was changed.`);
-mkdirSync('.state', { recursive: true }); writeFileSync(STATE, JSON.stringify({ rules: RULES, boards: after }));
+mkdirSync('.state', { recursive: true }); writeFileSync(STATE, JSON.stringify({ rules: RULES, boards: after, seen }));
 
 const date = (d) => (d ? new Date(d).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', ...(d.slice(0, 4) === today.slice(0, 4) || now - Date.parse(d) < 300 * DAY ? {} : { year: 'numeric' }) }) : '');
 const en = (n) => n.toLocaleString('en-US'); const cell = (s) => tidy(s).replace(/[\\`*_[\]<>|~#]/g, (m) => `\\${m}`).replace(/@/g, '@\u200b').replace(/:\/\//g, '\u200b://');
