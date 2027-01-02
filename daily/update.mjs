@@ -158,9 +158,13 @@ Once a day, [a script](https://github.com/listapal/public-job-board-apis/tree/ma
 
 A company can change its mind, so read the ad before you apply. Found a mistake? [Open an issue](../../issues) with the link to the job.
 
+## Does a company sponsor H-1B?
+
+[Search 2,296 companies that are hiring](https://listapal.pages.dev/h1b-sponsors) and had H-1B workers approved in the official U.S. records for fiscal year 2026: new hires, transfers and renewals.
+
 ## Ask your AI assistant
 
-Add this free connector to Claude, ChatGPT, Cursor or VS Code, then ask for the jobs you want. No key or sign-in.
+Add this free connector to Claude, ChatGPT, Cursor or VS Code, then ask for the jobs you want, or whether a company sponsors H-1B. No key or sign-in.
 
 \`\`\`
 https://listapal.pages.dev/mcp/visa-jobs
